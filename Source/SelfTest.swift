@@ -583,6 +583,20 @@ func runSelfTests() throws {
     secondPin.window?.setFrameOrigin(NSPoint(x: beforeMove.x + 23, y: beforeMove.y + 17))
     try check(secondPin.selectionShadow.frame == secondPin.window!.frame.insetBy(dx: -shadowPadding, dy: -shadowPadding),
               "The attached blue shadow follows window movement without an independent timer")
+    let movingPin = secondPin.window!
+    if let screen = movingPin.screen {
+        movingPin.setFrameOrigin(NSPoint(x: screen.frame.minX, y: screen.frame.minY))
+        try check(secondPin.selectionShadow.frame == movingPin.frame.insetBy(dx: -shadowPadding, dy: -shadowPadding),
+                  "The shadow keeps its alignment when its padding extends offscreen")
+        if let otherScreen = NSScreen.screens.first(where: { $0.frame != screen.frame }) {
+            let target = NSPoint(x: otherScreen.visibleFrame.midX - movingPin.frame.width / 2,
+                                 y: otherScreen.visibleFrame.midY - movingPin.frame.height / 2)
+            movingPin.setFrameOrigin(target)
+            try check(movingPin.screen?.frame == otherScreen.frame &&
+                      secondPin.selectionShadow.frame == movingPin.frame.insetBy(dx: -shadowPadding, dy: -shadowPadding),
+                      "The attached blue shadow follows a pin to a different display without zooming")
+        }
+    }
     secondPin.window?.orderOut(nil)
     try check(!secondPin.selectionShadow.isVisible,
               "Hiding a selected pin also hides its blue shadow")
@@ -610,6 +624,10 @@ func runSelfTests() throws {
                                    $0.alphaComponent > 0.02 && $0.alphaComponent < 0.4 } &&
                   alpha.max()! - alpha.min()! < 0.02 && rgb(raster, 0, 0).alphaComponent < 0.01,
                   "Composited \(scale)x selection shadow is soft blue on all four sides with a transparent outer margin")
+        let insidePoints = [(padding, height / 2), (width - padding - 1, height / 2),
+                            (width / 2, padding), (width / 2, height - padding - 1), (width / 2, height / 2)]
+        try check(insidePoints.allSatisfy { rgb(raster, $0.0, $0.1).alphaComponent < 0.01 },
+                  "Composited \(scale)x selection shadow stays transparent underneath the pin")
         if scale == 2, let i = CommandLine.arguments.firstIndex(of: "--shadow-preview"),
            CommandLine.arguments.count > i + 1 {
             context.saveGState()

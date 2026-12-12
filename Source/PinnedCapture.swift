@@ -81,14 +81,28 @@ final class PinnedSelectionShadow: NSPanel {
     }
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        // The padding may extend offscreen while the image is still on the display.
+        frameRect
+    }
+
+    func align(to imageFrame: NSRect) {
+        let shadowFrame = imageFrame.insetBy(dx: -Self.padding, dy: -Self.padding)
+        guard frame != shadowFrame else { return }
+        setFrame(shadowFrame, display: false, animate: false)
+        contentView?.layoutSubtreeIfNeeded()
+    }
 }
 
 final class PinnedSelectionShadowView: NSView {
     private let glow = CALayer()
+    private let cutout = CAShapeLayer()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
+        // Core Animation needs a visible caster to render the shadow. The mask clips its fill.
         glow.backgroundColor = CaptureStyle.blue.cgColor
         glow.shadowColor = CaptureStyle.blue.cgColor
         glow.shadowOpacity = 0.42
@@ -96,6 +110,8 @@ final class PinnedSelectionShadowView: NSView {
         glow.shadowOffset = .zero
         glow.actions = ["bounds": NSNull(), "position": NSNull(), "shadowPath": NSNull()]
         layer?.addSublayer(glow)
+        cutout.fillRule = .evenOdd
+        layer?.mask = cutout
         setAccessibilityElement(false)
         needsLayout = true
     }
@@ -104,10 +120,18 @@ final class PinnedSelectionShadowView: NSView {
     override func layout() {
         super.layout()
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        glow.frame = bounds.insetBy(dx: PinnedSelectionShadow.padding, dy: PinnedSelectionShadow.padding)
-        glow.contentsScale = window?.backingScaleFactor ?? 2
-        // The opaque image window covers the fill; only the soft, even blue halo is visible.
+        let imageRect = bounds.insetBy(dx: PinnedSelectionShadow.padding, dy: PinnedSelectionShadow.padding)
+        let scale = window?.backingScaleFactor ?? 2
+        glow.frame = imageRect
+        glow.contentsScale = scale
         glow.shadowPath = CGPath(rect: glow.bounds, transform: nil)
+        // Cut out the center even when the image window is temporarily offset.
+        cutout.frame = bounds
+        cutout.contentsScale = scale
+        let path = CGMutablePath()
+        path.addRect(bounds)
+        path.addRect(imageRect)
+        cutout.path = path
         CATransaction.commit()
     }
     override func viewDidChangeBackingProperties() {
@@ -165,9 +189,7 @@ final class PinnedCapture: NSWindowController, NSWindowDelegate {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         if window.isKeyWindow && window.isVisible {
             window.hasShadow = false
-            selectionShadow.setFrame(window.frame.insetBy(dx: -PinnedSelectionShadow.padding,
-                                                         dy: -PinnedSelectionShadow.padding),
-                                     display: false, animate: false)
+            selectionShadow.align(to: window.frame)
             selectionShadow.contentView?.layoutSubtreeIfNeeded()
             if selectionShadow.parent !== window { window.addChildWindow(selectionShadow, ordered: .below) }
             selectionShadow.order(.below, relativeTo: window.windowNumber)
@@ -178,10 +200,20 @@ final class PinnedCapture: NSWindowController, NSWindowDelegate {
         }
         CATransaction.commit()
     }
+
+    private func alignSelectionShadow() {
+        guard let window, selectionShadow.parent === window else { return }
+        selectionShadow.align(to: window.frame)
+    }
+
     func windowDidBecomeKey(_ notification: Notification) { updateSelectionShadow() }
     func windowDidResignKey(_ notification: Notification) { updateSelectionShadow() }
-    func windowDidResize(_ notification: Notification) { updateSelectionShadow() }
-    func windowDidChangeScreen(_ notification: Notification) { imageView.updateDisplayRate() }
+    func windowDidMove(_ notification: Notification) { alignSelectionShadow() }
+    func windowDidResize(_ notification: Notification) { alignSelectionShadow() }
+    func windowDidChangeScreen(_ notification: Notification) {
+        alignSelectionShadow()
+        imageView.updateDisplayRate()
+    }
     func windowWillClose(_ notification: Notification) {
         window?.removeChildWindow(selectionShadow)
         selectionShadow.orderOut(nil)
